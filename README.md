@@ -27,3 +27,9 @@ python train.py
 python tests/test_equivalence.py # E0 (compute whole prefix each step) and E1 (KV cache), E3 (speculative decoding)
 python tests/test_quantize.py # E2 (int8, one scale per output row)
 ```
+
+5. Evaluate the model
+```
+python evaluate.py
+```
+
