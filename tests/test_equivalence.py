@@ -1,6 +1,6 @@
 """Greedy E1 must match greedy E0 on the same prompt.
 
-E3 will be checked here the same way, against E1, once it exists.
+E3 will be checked here the same way, against E0
 """
 
 import sys

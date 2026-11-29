@@ -14,4 +14,9 @@ pip install -r requirements.txt
 chmod +x download_data.bash
 ./download_data.bash
 
+3. Train model
+python train.py
 
+4. Test if E0, E1, E2, E3 are working properly (Optional)
+python tests/test_equivalence.py # E0 (compute whole prefix each step) and E1 (KV cache)
+python tests/test_quantize.py # E2 (int8, one scale per output row)
