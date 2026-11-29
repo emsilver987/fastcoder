@@ -1,8 +1,10 @@
 """Greedy E1 must match greedy E0 on the same prompt.
 
-E3 will be checked here the same way, against E0
+Greedy E3 must match greedy E1, and therefore E0. A copied draft must accept
+every guess; a different draft may accept fewer, but the tokens stay the same.
 """
 
+import copy
 import sys
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from generate import generate_e0, generate_e1, load_checkpoint
+from generate import generate_e0, generate_e1, generate_e3, load_checkpoint
 from model import GPT, GPTConfig
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,10 +72,76 @@ def test_e1_matches_e0_on_trained_model():
     _assert_same(model, prompt, max_new_tokens=8)
 
 
+def _pair(block_size, seed=0):
+    torch.manual_seed(seed)
+    target = GPT(GPTConfig(vocab_size=64, n_layer=2, n_embd=32, n_head=4, block_size=block_size)).eval()
+    torch.manual_seed(seed + 1)
+    draft = GPT(GPTConfig(vocab_size=64, n_layer=1, n_embd=16, n_head=4, block_size=block_size)).eval()
+    return target, draft
+
+
+def _assert_e3(target, draft, prompt, max_new_tokens, k):
+    ref = generate_e1(target, prompt, max_new_tokens, temperature=0)
+    naive = generate_e0(target, prompt, max_new_tokens, temperature=0)
+    out, stats = generate_e3(target, draft, prompt, max_new_tokens, k=k)
+    assert out.shape == ref.shape
+    assert torch.equal(out, ref), (k, out.tolist(), ref.tolist())
+    assert torch.equal(out, naive)
+    assert 0 <= stats["accepted"] <= stats["proposed"]
+    return stats
+
+
+def test_e3_matches_e1_for_several_k():
+    target, draft = _pair(block_size=32)
+    prompt = torch.randint(0, target.config.vocab_size, (1, 4))
+    for k in (1, 3, 5):
+        stats = _assert_e3(target, draft, prompt, max_new_tokens=12, k=k)
+        assert stats["proposed"] > 0, k
+
+
+def test_e3_identical_draft_accepts_every_guess():
+    torch.manual_seed(0)
+    target = GPT(GPTConfig(vocab_size=64, n_layer=2, n_embd=32, n_head=4, block_size=32)).eval()
+    draft = copy.deepcopy(target)
+    prompt = torch.randint(0, target.config.vocab_size, (1, 4))
+    stats = _assert_e3(target, draft, prompt, max_new_tokens=10, k=4)
+    assert stats["proposed"] > 0
+    assert stats["accepted"] == stats["proposed"]
+
+
+def test_e3_matches_e1_past_window():
+    target, draft = _pair(block_size=16)
+    prompt = torch.randint(0, target.config.vocab_size, (1, 4))
+    _assert_e3(target, draft, prompt, max_new_tokens=24, k=4)
+
+
+def test_e3_matches_e1_long_prompt():
+    target, draft = _pair(block_size=16)
+    prompt = torch.randint(0, target.config.vocab_size, (1, 24))
+    _assert_e3(target, draft, prompt, max_new_tokens=8, k=2)
+
+
+def test_e3_matches_e1_on_trained_model():
+    main_path = ROOT / "checkpoints" / "main_best.pt"
+    draft_path = ROOT / "checkpoints" / "draft_best.pt"
+    if not main_path.exists() or not draft_path.exists():
+        raise AssertionError("trained checkpoints are missing")
+    target = load_checkpoint(main_path)
+    draft = load_checkpoint(draft_path)
+    prompt = torch.randint(0, target.config.vocab_size, (1, 32))
+    stats = _assert_e3(target, draft, prompt, max_new_tokens=8, k=4)
+    print(f"trained draft guesses kept: {stats['accepted']}/{stats['proposed']}")
+
+
 if __name__ == "__main__":
     test_e1_matches_e0_inside_window()
     test_e1_matches_e0_past_window()
     test_e1_matches_e0_long_prompt()
     test_e1_logits_match_full_forward()
     test_e1_matches_e0_on_trained_model()
-    print("e1 matches e0")
+    test_e3_matches_e1_for_several_k()
+    test_e3_identical_draft_accepts_every_guess()
+    test_e3_matches_e1_past_window()
+    test_e3_matches_e1_long_prompt()
+    test_e3_matches_e1_on_trained_model()
+    print("e1 matches e0; e3 matches e1")
