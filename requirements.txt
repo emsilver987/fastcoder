@@ -3,4 +3,5 @@ pandas
 pyarrow
 tokenizers
 numpy
+torch
 
