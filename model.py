@@ -145,8 +145,9 @@ class Block(nn.Module):
 
     def forward(self, x, cos, sin, kv_cache=None):
         a, cache = self.attn(self.ln1(x), cos, sin, kv_cache)
-        x += a
-        x += self.mlp(self.ln2(x))
+        # Out-of-place. x += mlp(ln(x)) overwrites x while backward still needs it.
+        x = x + a
+        x = x + self.mlp(self.ln2(x))
         return x, cache
 
 

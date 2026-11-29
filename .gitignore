@@ -3,3 +3,4 @@ data/
 .raw/
 *.parquet
 *pycache*/
+checkpoints/
