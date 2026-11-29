@@ -1,9 +1,7 @@
 # download CodeSearchNet Python, sample 100K, train BPE, save token ids
-#
-# #!/usr/bin/env bash
 set -euo pipefail
 
-# Step 1: download raw parquet files (Python only, ~580 MB)
+# Step 1: download raw parquet files
 if [ ! -d "./raw" ]; then
   hf download code-search-net/code_search_net \
     --repo-type dataset \
