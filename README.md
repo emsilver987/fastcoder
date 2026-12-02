@@ -28,8 +28,9 @@ python tests/test_equivalence.py # E0 (compute whole prefix each step) and E1 (K
 python tests/test_quantize.py # E2 (int8, one scale per output row)
 ```
 
-5. Evaluate the model
+5. Evaluate + Benchmark the model
 ```
 python evaluate.py
+cat results/results.csv # or less
 ```
 
