@@ -19,7 +19,7 @@ chmod +x download_data.bash
 
 3. Train model
 ```
-python train.py
+python train.py # took about 4 hours on my CPU, use TPU or GPU if possible
 ```
 
 4. Test if E0, E1, E2, E3 are working properly (Optional)
