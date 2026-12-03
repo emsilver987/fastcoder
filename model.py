@@ -32,7 +32,7 @@ class GPTConfig:
         """4 layers, width 256, 4 heads, context 256."""
         return cls(vocab_size=vocab_size)
 
-    # 1 layer one
+    # for the draft class, 1 layer one
     @classmethod
     def draft(cls, vocab_size: int) -> "GPTConfig":
         """1 layer, width 128. Same vocabulary as the main model."""
@@ -47,6 +47,7 @@ def rotate_half(x):
     return torch.cat((-x2, x1), dim=-1)
 
 
+# for rotary position embeddings
 def apply_rope(x, cos, sin):
     # x is (B, n_head, T, head_dim). cos/sin are (T, head_dim).
     cos = cos[None, None, :, :].to(dtype=x.dtype)
@@ -58,12 +59,17 @@ def _past_length(kv_cache):
     """Tokens already stored in the cache. None means this forward is not cached."""
     if kv_cache is None:
         return 0
+
     lengths = [0 if layer is None else layer[0].size(2) for layer in kv_cache]
+
     if any(n != lengths[0] for n in lengths):
         raise ValueError("KV cache layers have different sequence lengths")
+
     filled = [layer is not None for layer in kv_cache]
+
     if any(filled) and not all(filled):
         raise ValueError("KV cache must be all empty or all filled")
+
     return lengths[0]
 
 
@@ -72,6 +78,7 @@ class RotaryEmbedding(nn.Module):
         super().__init__()
         if head_dim % 2 != 0:
             raise ValueError(f"RoPE needs an even head dimension, got {head_dim}")
+
         inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
         positions = torch.arange(max_seq_len, dtype=torch.float32)
         # Duplicate so each half of the head shares one frequency.
@@ -90,6 +97,7 @@ class CausalSelfAttention(nn.Module):
         super().__init__()
         if config.n_embd % config.n_head != 0:
             raise ValueError(f"n_embd ({config.n_embd}) must divide n_head ({config.n_head})")
+
         self.n_head = config.n_head
         self.head_dim = config.n_embd // config.n_head
         self.qkv = nn.Linear(config.n_embd, 3 * config.n_embd)
@@ -104,8 +112,9 @@ class CausalSelfAttention(nn.Module):
         k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         # Rotate only the new tokens. Cached keys were rotated when they were stored.
-        q = apply_rope(q, cos, sin)
+        q = apply_rope(q, cos, sin) 
         k = apply_rope(k, cos, sin)
+
         if kv_cache is not None:
             past_k, past_v = kv_cache
             k = torch.cat((past_k, k), dim=2)
@@ -116,10 +125,13 @@ class CausalSelfAttention(nn.Module):
         q_pos = torch.arange(T, device=x.device) + (T_kv - T)
         k_pos = torch.arange(T_kv, device=x.device)
         causal = k_pos.view(1, T_kv) <= q_pos.view(T, 1)
+
         att = att.masked_fill(~causal.view(1, 1, T, T_kv), float("-inf"))
         att = self.attn_drop(F.softmax(att, dim=-1))
+
         y = att @ v # multiply attention weights by values
         y = y.transpose(1, 2).contiguous().view(B, T, C)
+        
         return self.resid_drop(self.proj(y)), (k, v)
 
 
@@ -127,6 +139,7 @@ class MLP(nn.Module):
     def __init__(self, config):
         super().__init__()
         hidden = 4 * config.n_embd
+
         self.fc = nn.Linear(config.n_embd, hidden)
         self.proj = nn.Linear(hidden, config.n_embd)
         self.drop = nn.Dropout(config.dropout)
@@ -145,9 +158,9 @@ class Block(nn.Module):
 
     def forward(self, x, cos, sin, kv_cache=None):
         a, cache = self.attn(self.ln1(x), cos, sin, kv_cache)
-        # Out-of-place. x += mlp(ln(x)) overwrites x while backward still needs it.
         x = x + a
         x = x + self.mlp(self.ln2(x))
+
         return x, cache
 
 
@@ -161,10 +174,10 @@ class GPT(nn.Module):
         self.rope = RotaryEmbedding(head_dim, config.block_size)
         self.blocks = nn.ModuleList(Block(config) for _ in range(config.n_layer))
         self.ln_f = nn.LayerNorm(config.n_embd)
-        # Tied with the token embedding: one matrix both reads tokens and scores them.
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
         self.lm_head.weight = self.tok_emb.weight
         self.apply(self._init_weights)
+
         # Residual paths get a smaller init as depth grows, so the residual
         # stream at init has variance that does not scale with n_layer.
         residual_std = 0.02 / math.sqrt(2 * config.n_layer)
@@ -216,12 +229,12 @@ class GPT(nn.Module):
         """Sample tokens, recomputing the whole prefix each step.
 
         temperature <= 0 is greedy. This intentionally ignores the KV cache
-        so it stays a reference for the cached decoder.
         """
         for _ in range(max_new_tokens):
             idx_cond = idx if idx.size(1) <= self.config.block_size else idx[:, -self.config.block_size :]
             logits, _, _ = self(idx_cond)
             logits = logits[:, -1, :]
+
             if temperature <= 0:
                 next_id = logits.argmax(dim=-1, keepdim=True)
             else:
@@ -231,5 +244,6 @@ class GPT(nn.Module):
                     cutoff = torch.topk(logits, k).values[:, [-1]]
                     logits = logits.masked_fill(logits < cutoff, float("-inf"))
                 next_id = torch.multinomial(F.softmax(logits, dim=-1), num_samples=1)
+                
             idx = torch.cat((idx, next_id), dim=1)
         return idx
