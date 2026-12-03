@@ -27,10 +27,12 @@ def get_batch(data, block_size, batch_size):
     starts = np.random.randint(0, len(data) - block_size, size=(batch_size,))
     x = np.empty((batch_size, block_size), dtype=np.int64)
     y = np.empty((batch_size, block_size), dtype=np.int64)
+
     for row, start in enumerate(starts):
         window = np.asarray(data[start : start + block_size + 1], dtype=np.int64)
         x[row] = window[:-1]
         y[row] = window[1:]
+
     return torch.from_numpy(x), torch.from_numpy(y)
 
 
@@ -39,8 +41,10 @@ def learning_rate(step, total, warmup, max_lr, min_lr):
         return max_lr * (step + 1) / max(1, warmup)
     if step >= total:
         return min_lr
+
     progress = (step - warmup) / max(1, total - warmup)
     coeff = 0.5 * (1.0 + math.cos(math.pi * progress))
+
     return min_lr + coeff * (max_lr - min_lr)
 
 
@@ -64,12 +68,15 @@ def evaluate(model, data, block_size, batch_size, batches, device):
     was_training = model.training
     model.eval()
     total = 0.0
+    
     for _ in range(batches):
         x, y = get_batch(data, block_size, batch_size)
         _, loss, _ = model(x.to(device), y.to(device))
         total += loss.item()
+
     if was_training:
         model.train()
+
     return total / batches
 
 
