@@ -38,7 +38,6 @@ def load_functions(pattern):
 
 def keep(f, max_chars):
     # Do NOT strip or normalize whitespace: indentation is Python syntax.
-    # Only drop empty functions and extreme outliers (huge generated tables, etc.).
     return isinstance(f, str) and f.strip() and len(f) <= max_chars
 
 

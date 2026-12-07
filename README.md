@@ -1,6 +1,6 @@
 ## Summary
 
-A GPT-style Python code model built from scratch in PyTorch, with a hand-written inference engine: KV caching, int8 quantization, and speculative decoding
+Small GPT for Python, plus KV cache, int8, and speculative decoding.
 
 ## How to run
 
