@@ -1,16 +1,4 @@
-"""Score the test set and time E0, E1, E2, and E3.
-
-E0 recomputes the whole prefix for every new token.
-E1 keeps a KV cache, so each step only runs the new token.
-E2 is E1 with the linear weights stored as int8.
-E3 is E1 plus a small draft model that guesses k tokens at a time.
-
-Greedy E0, E1, and E3 produce the same tokens, so they share one quality score.
-E2 can differ, because the weights were rounded.
-
-    python evaluate.py
-    python evaluate.py --limit 50
-"""
+"""Test-set scores and timings."""
 
 import argparse
 import csv
@@ -28,11 +16,6 @@ from quantize import quantize_model
 
 
 def levenshtein(a, b):
-    """Number of single-character edits to turn a into b.
-
-    prev[j] is the distance between a[:i-1] and b[:j].
-    cur[j] is the distance between a[:i] and b[:j].
-    """
     if a == b:
         return 0
     if len(a) == 0:
@@ -53,7 +36,6 @@ def levenshtein(a, b):
 
 
 def edit_similarity(pred, gold):
-    """1 when the strings match, 0 when every character is wrong."""
     if len(pred) == 0 and len(gold) == 0:
         return 1.0
     distance = levenshtein(pred, gold)
@@ -84,11 +66,7 @@ def load_functions(path, limit=None):
 
 
 def line_examples(codes):
-    """Each example is (first line, second line) of a function.
-
-    The prompt includes the newline, so the model has to write line 2.
-    Blank second lines are skipped.
-    """
+    """(line 1 + newline, line 2). Skip a blank line 2."""
     pairs = []
     for code in codes:
         lines = code.splitlines()
@@ -113,11 +91,7 @@ def encode_functions(tok, codes, eot_id):
 
 @torch.no_grad()
 def perplexity(model, sequences, block_size, batch_size=8):
-    """exp(average next-token loss). Each token after the first is scored once.
-
-    The model has no padding mask, so every row in a batch must be the same
-    length. Windows are grouped by length before they are stacked.
-    """
+    """exp(mean nll). Group windows by length; no pad mask."""
     windows_by_length = {}
     for seq in sequences:
         start = 0
@@ -165,7 +139,7 @@ def generate_line(model, tok, prompt, max_new_tokens=48):
     cache = None
 
     for _ in range(max_new_tokens):
-        # First token, or we slid past the context window: rebuild the cache.
+        # rebuild on the first token, or after sliding past block_size
         if cache is None or idx.size(1) > block_size:
             if idx.size(1) <= block_size:
                 window = idx
@@ -208,7 +182,7 @@ def score_lines(model, tok, pairs, log_every=200):
 
 
 def stored_bytes(model):
-    """Bytes used by the weights. Tied tensors share one array, so count it once."""
+    """Tied tensors counted once."""
     seen = set()
     total = 0
     tensors = list(model.parameters()) + list(model.buffers())
@@ -222,10 +196,7 @@ def stored_bytes(model):
 
 
 def cache_bytes(config, seq_len):
-    """Bytes for one KV cache. Key and value, fp32, every layer.
-
-    n_head * head_dim equals n_embd, so the width is just n_embd.
-    """
+    """fp32 K and V."""
     bytes_per_float = 4
     return 2 * config.n_layer * seq_len * config.n_embd * bytes_per_float
 
@@ -243,10 +214,7 @@ def prompt_tensors(tok, pairs, n, device):
 
 
 def time_generate(generate_fn, model, prompts, new_tokens):
-    """Return (tokens per second, milliseconds per token).
-
-    The first call is not timed. It warms up so the loop is the steady speed.
-    """
+    """(tok/s, ms/tok). First call is warmup, not timed."""
     generate_fn(model, prompts[0], new_tokens, temperature=0)
     start = time.perf_counter()
     for prompt in prompts:

@@ -1,20 +1,4 @@
-"""Inference engine.
-
-E0 recomputes the prefix on every token. 
-
-E1 stores keys and values and runs
-only the new token. 
-
-Greedy E1 matches greedy E0. Past the context window, E0
-crops to the last block_size tokens and reads them as positions 0..block-1,
-
-That way the cache is rebuilt on that same crop. Keeping the old keys would change
-the rotary positions and the text.
-
-E3 asks the draft model for k guesses and checks them with one target forward.
-Greedy E3 matches greedy E1. The draft changes how many target steps that takes,
-not the tokens.
-"""
+"""generate_e1 caches. generate_e3 is greedy and should match it."""
 
 import torch
 import torch.nn.functional as F
@@ -32,7 +16,6 @@ def load_checkpoint(path, device="cpu"):
 
 
 def sample_token(logits, temperature=1.0, top_k=None):
-    """logits is (B, vocab). Returns the next token id, shape (B, 1)."""
     if temperature <= 0:
         return logits.argmax(dim=-1, keepdim=True)
     logits = logits / temperature
@@ -45,18 +28,17 @@ def sample_token(logits, temperature=1.0, top_k=None):
 
 @torch.no_grad()
 def generate_e0(model, idx, max_new_tokens, temperature=1.0, top_k=None):
-    """E0: naive decoding. Recomputes the whole prefix every step."""
     return model.generate(idx, max_new_tokens, temperature=temperature, top_k=top_k)
 
 
 @torch.no_grad()
 def generate_e1(model, idx, max_new_tokens, temperature=1.0, top_k=None):
-    """E1: KV cache. One prefill of the prompt, then one new token per step."""
     block = model.config.block_size
     n_layer = model.config.n_layer
     cache = None
     for _ in range(max_new_tokens):
         if cache is None or idx.size(1) > block:
+            # past block_size, drop the cache and rebuild on the same crop E0 uses
             window = idx if idx.size(1) <= block else idx[:, -block:]
             logits, _, cache = model(window, kv_cache=[None] * n_layer)
         else:
@@ -83,11 +65,7 @@ def _trim(cache, length):
 
 @torch.no_grad()
 def generate_e3(target, draft, idx, max_new_tokens, k=4, temperature=0.0):
-    """E3: speculative decoding. The draft guesses k tokens; the target checks them once.
-
-    Greedy (temperature == 0) only, batch size 1. Output matches greedy E1.
-    Returns (tokens, stats). stats counts draft guesses that were kept.
-    """
+    """Greedy only. Should match E1."""
     if temperature > 0:
         raise ValueError("generate_e3 is the greedy checker; pass temperature <= 0")
     if k < 1:
@@ -112,7 +90,7 @@ def generate_e3(target, draft, idx, max_new_tokens, k=4, temperature=0.0):
             t_next, t_cache, cache_len = _prefill(target, idx)
             d_next, d_cache, _ = _prefill(draft, idx)
 
-        # One target forward checks k guesses
+        # not enough room for k guesses plus the bonus token
         if block - cache_len < k + 1:
             token = sample_token(t_next, temperature=0)
             idx = torch.cat((idx, token), dim=1)

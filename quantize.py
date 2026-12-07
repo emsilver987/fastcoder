@@ -1,10 +1,4 @@
-"""E2: store every nn.Linear weight as int8, one scale per output channel.
-
-The forward pass multiplies the int8 values back by that scale and then does
-the same matrix multiplication as fp32. Token embeddings stay fp32. 
-
-The lm_head is a Linear, so on the quantized copy it stops sharing storage with the embedding.
-"""
+"""int8 weights, one scale per output row."""
 
 import copy
 import torch
@@ -26,8 +20,7 @@ class LinearInt8(nn.Module):
     @classmethod
     def from_linear(cls, linear):
         weight = linear.weight.detach().float()
-        # Largest magnitude in the row uses the full int8 range. 127, not 128,
-        # so zero stays exact.
+        # 127 not 128, so zero stays exact
         scale = weight.abs().amax(dim=1).clamp(min=1e-8) / 127.0
         quantized = torch.round(weight / scale[:, None]).clamp(-127, 127).to(torch.int8)
         return cls(quantized, scale, linear.bias)
@@ -38,7 +31,7 @@ class LinearInt8(nn.Module):
 
 
 def quantize_model(model):
-    """Return a copy whose nn.Linear modules are LinearInt8. The original should be unchanged."""
+    """Copy. nn.Linear becomes LinearInt8, so lm_head stops sharing the embedding."""
     quantized = copy.deepcopy(model)
     quantized.eval()
     for module in quantized.modules():
@@ -49,7 +42,7 @@ def quantize_model(model):
 
 
 def linear_weight_bytes(model):
-    """Bytes held by linear weights. Scales are included for the int8 layers."""
+    """Linear weights, plus the int8 scales."""
     total = 0
     for module in model.modules():
         if isinstance(module, nn.Linear):

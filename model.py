@@ -1,14 +1,4 @@
-"""Decoder-only Transformer for Python code completion.
-
-pre-norm blocks, causal self-attention, rotary position embeddings, a 4x GELU MLP, and tied
-input/output embeddings. GPTConfig.main is the ~5M target model.
-
-GPTConfig.draft is the 1-layer model used later for speculative decoding;
-it shares the tokenizer, not the weights.
-
-forward() optionally keeps a KV cache. generate() does not use it: that
-naive loop is the baseline a cached decoder has to match token for token.
-"""
+"""GPT for the code model. KV cache is optional."""
 
 import math
 from dataclasses import dataclass
@@ -29,25 +19,20 @@ class GPTConfig:
 
     @classmethod
     def main(cls, vocab_size: int) -> "GPTConfig":
-        """4 layers, width 256, 4 heads, context 256."""
         return cls(vocab_size=vocab_size)
 
     # for the draft class, 1 layer one
     @classmethod
     def draft(cls, vocab_size: int) -> "GPTConfig":
-        """1 layer, width 128. Same vocabulary as the main model."""
         return cls(vocab_size=vocab_size, n_layer=1, n_embd=128, n_head=4)
 
 
 def rotate_half(x):
-    # Frequency table is duplicated across the two halves, so the rotation
-    # pairs them: (x1, x2) -> (-x2, x1).
     half = x.shape[-1] // 2
     x1, x2 = x[..., :half], x[..., half:]
     return torch.cat((-x2, x1), dim=-1)
 
 
-# for rotary position embeddings
 def apply_rope(x, cos, sin):
     # x is (B, n_head, T, head_dim). cos/sin are (T, head_dim).
     cos = cos[None, None, :, :].to(dtype=x.dtype)
@@ -56,7 +41,7 @@ def apply_rope(x, cos, sin):
 
 
 def _past_length(kv_cache):
-    """Tokens already stored in the cache. None means this forward is not cached."""
+    """Cached token count. None means uncached."""
     if kv_cache is None:
         return 0
 
@@ -81,8 +66,7 @@ class RotaryEmbedding(nn.Module):
 
         inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
         positions = torch.arange(max_seq_len, dtype=torch.float32)
-        # Duplicate so each half of the head shares one frequency.
-        freqs = torch.outer(positions, inv_freq)
+        freqs = torch.outer(positions, inv_freq)  # same freq on both halves
         emb = torch.cat((freqs, freqs), dim=-1)
         self.register_buffer("cos", emb.cos(), persistent=False)
         self.register_buffer("sin", emb.sin(), persistent=False)
@@ -111,8 +95,7 @@ class CausalSelfAttention(nn.Module):
         q = q.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        # Rotate only the new tokens. Cached keys were rotated when they were stored.
-        q = apply_rope(q, cos, sin) 
+        q = apply_rope(q, cos, sin)  # cached keys were already rotated
         k = apply_rope(k, cos, sin)
 
         if kv_cache is not None:
@@ -129,7 +112,7 @@ class CausalSelfAttention(nn.Module):
         att = att.masked_fill(~causal.view(1, 1, T, T_kv), float("-inf"))
         att = self.attn_drop(F.softmax(att, dim=-1))
 
-        y = att @ v # multiply attention weights by values
+        y = att @ v
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         
         return self.resid_drop(self.proj(y)), (k, v)
@@ -178,9 +161,7 @@ class GPT(nn.Module):
         self.lm_head.weight = self.tok_emb.weight
         self.apply(self._init_weights)
 
-        # Residual paths get a smaller init as depth grows, so the residual
-        # stream at init has variance that does not scale with n_layer.
-        residual_std = 0.02 / math.sqrt(2 * config.n_layer)
+        residual_std = 0.02 / math.sqrt(2 * config.n_layer)  # smaller init on residual projs
         for name, param in self.named_parameters():
             if name.endswith("proj.weight"):
                 nn.init.normal_(param, mean=0.0, std=residual_std)
@@ -197,9 +178,7 @@ class GPT(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     def forward(self, idx, targets=None, kv_cache=None):
-        """Next-token logits for idx, shape (B, T).
-        Returns (logits, loss or None, new_kv_cache or None).
-        """
+        """Returns logits, loss or None, cache or None."""
         _B, T = idx.shape
         past = _past_length(kv_cache)
         if kv_cache is not None and len(kv_cache) != self.config.n_layer:
@@ -226,10 +205,7 @@ class GPT(nn.Module):
 
     @torch.no_grad()
     def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
-        """Sample tokens, recomputing the whole prefix each step.
-
-        temperature <= 0 is greedy. This intentionally ignores the KV cache
-        """
+        """temperature <= 0 is greedy. Does not use the KV cache."""
         for _ in range(max_new_tokens):
             idx_cond = idx if idx.size(1) <= self.config.block_size else idx[:, -self.config.block_size :]
             logits, _, _ = self(idx_cond)

@@ -1,12 +1,4 @@
-"""Train the main model, the draft model, or both.
-
-Next-token cross-entropy on the token streams in data/. AdamW, a linear
-warmup, then cosine decay. Checkpoints land in checkpoints/.
-
-    python train.py
-    python train.py --resume
-    python train.py --which draft --epochs 2
-"""
+"""Train main, draft, or both."""
 
 import argparse
 import json
@@ -49,7 +41,6 @@ def learning_rate(step, total, warmup, max_lr, min_lr):
 
 
 def make_optimizer(model, lr, weight_decay):
-    # Decay matrices only. LayerNorm scales and biases are left alone.
     decay, nodecay = [], []
     for param in model.parameters():
         (decay if param.dim() >= 2 else nodecay).append(param)
