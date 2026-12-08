@@ -4,6 +4,8 @@ Team Serial Number: 1
 
 Member name(s): Ethan Silverthorne
 
+Inspirtation: SOme inspiration was taken from repos NanoGpt (https://github.com/karpathy/nanogpt) and Mingpt (https://github.com/karpathy/mingpt) for the training of the model.
+
 ## Summary
 
 Small GPT for Python inline code completion. A local only solution to avoid cloud-based inline code completions for both privacy and latency reasons.
